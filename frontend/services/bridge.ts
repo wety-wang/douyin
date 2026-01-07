@@ -51,11 +51,11 @@ export const bridge = {
 
   /**
    * 开始采集任务（支持流式返回）
-   * 
+   *
    * 注意：PyWebView 不支持直接传递 JavaScript 回调函数
    * 后端会通过 window.evaluate_js 调用前端全局函数 window.__douyinCallback
    * 前端需要在调用此方法前注册全局回调函数
-   * 
+   *
    * @param type 任务类型
    * @param target 目标链接或关键词
    * @param limit 采集数量限制
@@ -114,6 +114,23 @@ export const bridge = {
       handleError(error, {}, {
         customMessage: '获取应用设置失败',
         showToast: false  // 设置获取失败不显示Toast，避免干扰用户
+      });
+      throw error;
+    }
+  },
+
+  getMediaProxyBaseUrl: async (): Promise<string> => {
+    try {
+      if (!window.pywebview) {
+        throw new Error('Backend not available');
+      }
+
+      const base = await window.pywebview.api.get_media_proxy_base_url();
+      return base;
+    } catch (error) {
+      handleError(error, {}, {
+        customMessage: '获取视频代理地址失败',
+        showToast: false
       });
       throw error;
     }

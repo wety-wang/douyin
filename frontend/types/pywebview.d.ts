@@ -26,6 +26,7 @@ declare global {
         get_settings: () => Promise<AppSettings>;
         save_settings: (settings: AppSettings) => Promise<void>;
         select_folder: () => Promise<string>;
+        get_media_proxy_base_url: () => Promise<string>;
 
         // Aria2配置
         get_aria2_config: () => Promise<{
@@ -75,4 +76,3 @@ declare global {
 }
 
 export { };
-

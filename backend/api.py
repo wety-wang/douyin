@@ -14,10 +14,13 @@ import sys
 import threading
 import time
 import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Dict, List, Optional, Union
+from urllib.parse import parse_qs, unquote, urlparse
 
 import ujson as json
 from loguru import logger
+import requests
 
 from .lib.aria2_manager import Aria2Manager
 from .constants import (
@@ -200,6 +203,11 @@ class API:
             ),  # 从配置面板获取并发数
         )
 
+        self._media_proxy_server = None
+        self._media_proxy_thread = None
+        self._media_proxy_port = None
+        self._ensure_media_proxy_server()
+
         # 标记初始化完成
         self._ready = True
         logger.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
@@ -211,6 +219,146 @@ class API:
 
         # 注意：Aria2服务将在前端页面加载完成后启动
         # 参见 start_aria2_after_loaded() 方法
+
+    def _get_effective_cookie(self) -> str:
+        cookie = (self.settings.get("cookie") or "").strip()
+        if cookie:
+            return cookie
+        file_cookie = CookieManager.load_from_settings(self.settings_file)
+        return (file_cookie or "").strip()
+
+    def _ensure_media_proxy_server(self) -> None:
+        if self._media_proxy_server and self._media_proxy_port:
+            return
+
+        api = self
+
+        class _MediaProxyHandler(BaseHTTPRequestHandler):
+            server_version = "DouyinCrawlerMediaProxy/1.0"
+
+            def log_message(self, fmt, *args):
+                return
+
+            def _send_json(self, status_code: int, payload: Dict[str, Any]) -> None:
+                body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                self.send_response(status_code)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def _handle_proxy(self, send_body: bool) -> None:
+                parsed = urlparse(self.path)
+                if parsed.path not in ["/video", "/video/"]:
+                    self._send_json(404, {"error": "not_found"})
+                    return
+
+                qs = parse_qs(parsed.query)
+                raw_url = (qs.get("url") or [""])[0]
+                target_url = raw_url.strip()
+                if not target_url:
+                    self._send_json(400, {"error": "missing_url"})
+                    return
+
+                parsed_target = urlparse(target_url)
+                if parsed_target.scheme not in ["http", "https"]:
+                    self._send_json(400, {"error": "invalid_url"})
+                    return
+
+                cookie = api._get_effective_cookie()
+                if not CookieManager.validate_cookie(cookie):
+                    self._send_json(401, {"error": "invalid_cookie"})
+                    return
+
+                cookies_dict = CookieManager.cookies_str_to_dict(cookie)
+
+                upstream_headers: Dict[str, str] = {
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
+                    "Referer": "https://www.douyin.com/",
+                    "Accept": "*/*",
+                    "Accept-Language": "zh-CN,zh;q=0.9",
+                }
+
+                range_header = self.headers.get("Range")
+                if range_header:
+                    upstream_headers["Range"] = range_header
+
+                try:
+                    logger.debug(
+                        f"视频代理请求开始: url={target_url}, range={range_header}"
+                    )
+                    resp = requests.get(
+                        target_url,
+                        headers=upstream_headers,
+                        cookies=cookies_dict,
+                        stream=True,
+                        allow_redirects=True,
+                        timeout=(10, 60),
+                    )
+                except Exception as e:
+                    logger.warning(f"视频代理请求失败: {e}")
+                    self._send_json(502, {"error": "upstream_error"})
+                    return
+
+                try:
+                    logger.debug(
+                        f"视频代理上游响应: status={resp.status_code}, content_type={resp.headers.get('Content-Type')}"
+                    )
+                    self.send_response(resp.status_code)
+                    passthrough_headers = [
+                        "Content-Type",
+                        "Content-Length",
+                        "Accept-Ranges",
+                        "Content-Range",
+                        "ETag",
+                        "Last-Modified",
+                        "Cache-Control",
+                    ]
+                    for k in passthrough_headers:
+                        v = resp.headers.get(k)
+                        if v:
+                            self.send_header(k, v)
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+
+                    if not send_body:
+                        return
+
+                    for chunk in resp.iter_content(chunk_size=64 * 1024):
+                        if not chunk:
+                            continue
+                        self.wfile.write(chunk)
+                finally:
+                    try:
+                        resp.close()
+                    except Exception:
+                        pass
+
+            def do_HEAD(self):
+                self._handle_proxy(send_body=False)
+
+            def do_GET(self):
+                self._handle_proxy(send_body=True)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _MediaProxyHandler)
+        self._media_proxy_server = server
+        self._media_proxy_port = server.server_address[1]
+
+        def _run():
+            try:
+                server.serve_forever(poll_interval=0.5)
+            except Exception as e:
+                logger.warning(f"视频代理服务异常退出: {e}")
+
+        self._media_proxy_thread = threading.Thread(target=_run, daemon=True)
+        self._media_proxy_thread.start()
+        logger.info(f"✓ 视频代理服务已启动: http://127.0.0.1:{self._media_proxy_port}")
+
+    def get_media_proxy_base_url(self) -> str:
+        self._ensure_media_proxy_server()
+        return f"http://127.0.0.1:{self._media_proxy_port}"
 
     def health_check(self) -> Dict[str, Any]:
         """
@@ -247,6 +395,14 @@ class API:
         """
         logger.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
         logger.info("🧹 开始清理资源...")
+
+        if self._media_proxy_server:
+            try:
+                self._media_proxy_server.shutdown()
+                self._media_proxy_server.server_close()
+                logger.info("✓ 视频代理服务已关闭")
+            except Exception as e:
+                logger.error(f"✗ 关闭视频代理服务失败: {e}")
 
         # 1. 清理Aria2资源（停止进程、关闭连接）
         if self._aria2_manager:

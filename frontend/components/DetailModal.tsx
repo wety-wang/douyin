@@ -37,6 +37,7 @@ export const DetailModal: React.FC<DetailModalProps> = ({
 }) => {
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
   const [isDownloading, setIsDownloading] = useState(false);
+  const [mediaProxyBaseUrl, setMediaProxyBaseUrl] = useState<string>('');
 
   useEffect(() => {
     setCurrentImageIndex(0);
@@ -69,7 +70,21 @@ export const DetailModal: React.FC<DetailModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onClose, onPrev, onNext]);
 
+  useEffect(() => {
+    let cancelled = false;
+    bridge.getMediaProxyBaseUrl()
+      .then((base) => {
+        if (!cancelled) setMediaProxyBaseUrl(base);
+      })
+      .catch(() => { });
+    return () => { cancelled = true; };
+  }, []);
+
   if (!work) return null;
+
+  const videoSrc = work.type === 'video' && work.videoUrl && mediaProxyBaseUrl
+    ? `${mediaProxyBaseUrl}/video?url=${encodeURIComponent(work.videoUrl)}`
+    : work.videoUrl;
 
   const handleDownload = withErrorHandling(async () => {
     setIsDownloading(true);
@@ -276,15 +291,15 @@ export const DetailModal: React.FC<DetailModalProps> = ({
 
           {work.type === 'video' ? (
             <video
-              src={work.videoUrl}
+              src={videoSrc}
               controls
               autoPlay
               loop
-              crossOrigin="anonymous"
               playsInline
               className="max-w-full max-h-full w-auto h-auto object-contain"
               onError={(e) => {
-                console.error('[DetailModal] 视频加载失败:', work.videoUrl);
+                const el = e.currentTarget;
+                const mediaError = el.error;
                 toast.error('视频加载失败，可能需要下载后观看');
               }}
             />
