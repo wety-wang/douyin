@@ -96,6 +96,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
   const [isSaving, setIsSaving] = useState(false);
   const [errors, setErrors] = useState<Partial<Record<keyof AppSettings, string>>>({});
 
+  const isValidDownloadPath = (rawPath: string): boolean => {
+    const path = rawPath.trim();
+    if (!path) return false;
+
+    if (path.startsWith('/')) {
+      return !/[\0\r\n]/.test(path);
+    }
+
+    const windowsInvalidChars = /[<>:"|?*\0\r\n]/;
+
+    if (path.startsWith('\\\\')) {
+      if (windowsInvalidChars.test(path)) return false;
+      return /^\\\\[^\\\/]+\\[^\\\/]+(\\[^\\\/]+)*\\?$/.test(path);
+    }
+
+    if (/^[a-zA-Z]:[\\/]/.test(path)) {
+      if (windowsInvalidChars.test(path)) return false;
+      return /^[a-zA-Z]:\\(?:[^<>:"/\\|?*\r\n]+\\)*[^<>:"/\\|?*\r\n]*\\?$/.test(path)
+        || /^[a-zA-Z]:(\/[^<>:"|?*\r\n]+)+\/?$/.test(path);
+    }
+
+    return false;
+  };
+
   useEffect(() => {
     if (isOpen) {
       loadSettings();
@@ -119,9 +143,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
     if (!settings.downloadPath) {
       newErrors.downloadPath = "请选择下载路径";
     } else {
-      // 检查路径是否有效
-      const pathRegex = /^([a-zA-Z]:)?(\\[^<>:"/\\|?*]+)+\\?$/;
-      if (!pathRegex.test(settings.downloadPath)) {
+      if (!isValidDownloadPath(settings.downloadPath)) {
         newErrors.downloadPath = "无效的路径格式";
       }
     }
