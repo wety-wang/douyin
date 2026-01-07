@@ -38,6 +38,10 @@ declare global {
         // 任务状态
         get_task_status: (task_id?: string) => Promise<any[]>;
 
+        // 输入/搜索历史记录（持久化到后端配置目录）
+        get_input_history: () => Promise<Record<string, Array<{ value: string; lastUsedAt: number }>>>;
+        save_input_history: (history: Record<string, Array<{ value: string; lastUsedAt: number }>>) => Promise<void>;
+
         // 日志订阅
         subscribe_to_logs: (callback: (log: any) => void) => Promise<void>;
         unsubscribe_from_logs: (callback: (log: any) => void) => void;

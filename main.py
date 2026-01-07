@@ -57,7 +57,7 @@ if __name__ == "__main__":
     logger.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
     logger.info("🎉 DouyinCrawler客户端启动中...")
     logger.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-    
+
     # 调试信息：打印关键路径
     logger.info(f"📍 运行环境信息:")
     # logger.info(f"  - sys.frozen: {getattr(sys, 'frozen', False)}")
@@ -145,8 +145,9 @@ if __name__ == "__main__":
             debug=False,
             # gui='edgechromium',
             icon=get_icon_path(),
-            http_server=True,  # 启用HTTP服务器模式，允许跨域访问外部资源
-            storage_path=storage_path,
+            http_server=True,          # 启用HTTP服务器模式，允许跨域访问外部资源
+            private_mode=False,        # 关闭私有模式，允许在storage_path中持久化localStorage等数据
+            storage_path=storage_path, # 指定持久化存储目录
         )
 
         # webview.start()返回后，窗口已关闭

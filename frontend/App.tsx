@@ -40,7 +40,6 @@ type InputHistoryMap = Partial<Record<TaskType, InputHistoryItem[]>>;
 
 const INPUT_HISTORY_KEY = 'douyinCrawler.inputHistory.v1';
 const LEGACY_USER_HOME_HISTORY_KEY = 'douyinCrawler.userHomeHistory.v1';
-const MAX_INPUT_HISTORY = 20;
 
 const TASK_TYPE_VALUES = new Set(Object.values(TaskType) as TaskType[]);
 
@@ -68,10 +67,45 @@ function sanitizeHistoryItems(items: unknown): InputHistoryItem[] {
   }
 
   cleaned.sort((a, b) => b.lastUsedAt - a.lastUsedAt);
-  return cleaned.slice(0, MAX_INPUT_HISTORY);
+  return cleaned;
 }
 
-function loadInputHistoryMap(): InputHistoryMap {
+function mergeInputHistoryMaps(...sources: unknown[]): InputHistoryMap {
+  const mergedByType: Record<TaskType, Map<string, number>> = {} as any;
+
+  for (const source of sources) {
+    if (!source || typeof source !== 'object') continue;
+
+    for (const [key, value] of Object.entries(source as Record<string, unknown>)) {
+      if (!isTaskType(key)) continue;
+      const items = sanitizeHistoryItems(value);
+      if (items.length === 0) continue;
+
+      const mapForType = mergedByType[key] || new Map<string, number>();
+      for (const item of items) {
+        const existing = mapForType.get(item.value);
+        if (existing === undefined || item.lastUsedAt > existing) {
+          mapForType.set(item.value, item.lastUsedAt);
+        }
+      }
+      mergedByType[key] = mapForType;
+    }
+  }
+
+  const result: InputHistoryMap = {};
+  for (const [type, valueMap] of Object.entries(mergedByType) as Array<[TaskType, Map<string, number>]>) {
+    const items: InputHistoryItem[] = [];
+    for (const [value, lastUsedAt] of valueMap.entries()) {
+      items.push({ value, lastUsedAt });
+    }
+    items.sort((a, b) => b.lastUsedAt - a.lastUsedAt);
+    result[type] = items;
+  }
+
+  return result;
+}
+
+function loadInputHistoryMapFromLocalStorage(): InputHistoryMap {
   try {
     const raw = localStorage.getItem(INPUT_HISTORY_KEY);
     const parsed = raw ? (JSON.parse(raw) as unknown) : null;
@@ -93,7 +127,7 @@ function loadInputHistoryMap(): InputHistoryMap {
           const existing = map[TaskType.POST] || [];
           const merged = sanitizeHistoryItems([...legacyItems, ...existing]);
           map[TaskType.POST] = merged;
-          persistInputHistoryMap(map);
+          persistInputHistoryMapToLocalStorage(map);
           localStorage.removeItem(LEGACY_USER_HOME_HISTORY_KEY);
         }
       } catch {
@@ -107,7 +141,7 @@ function loadInputHistoryMap(): InputHistoryMap {
   }
 }
 
-function persistInputHistoryMap(map: InputHistoryMap): void {
+function persistInputHistoryMapToLocalStorage(map: InputHistoryMap): void {
   try {
     localStorage.setItem(INPUT_HISTORY_KEY, JSON.stringify(map));
   } catch {
@@ -312,7 +346,21 @@ export const App: React.FC = () => {
   }, [activeTab]);
 
   useEffect(() => {
-    setInputHistoryMap(loadInputHistoryMap());
+    const localMap = loadInputHistoryMapFromLocalStorage();
+    setInputHistoryMap(localMap);
+
+    bridge.waitForReady(30000)
+      .then(ready => {
+        if (!ready) return;
+        return bridge.getInputHistory()
+          .then(remote => {
+            const merged = mergeInputHistoryMaps(localMap, remote);
+            setInputHistoryMap(merged);
+            persistInputHistoryMapToLocalStorage(merged);
+            return bridge.saveInputHistory(merged);
+          });
+      })
+      .catch(() => { });
   }, []);
 
   const currentInputHistory = useMemo(() => {
@@ -328,10 +376,13 @@ export const App: React.FC = () => {
       const nextItems: InputHistoryItem[] = [
         { value: normalized, lastUsedAt: Date.now() },
         ...prevItems.filter(item => item.value !== normalized)
-      ].slice(0, MAX_INPUT_HISTORY);
+      ];
 
       const nextMap: InputHistoryMap = { ...prev, [type]: nextItems };
-      persistInputHistoryMap(nextMap);
+      persistInputHistoryMapToLocalStorage(nextMap);
+      if (bridge.isAvailable()) {
+        bridge.saveInputHistory(nextMap).catch(() => { });
+      }
       return nextMap;
     });
   }, []);
@@ -342,7 +393,10 @@ export const App: React.FC = () => {
       const prevItems = prev[type] || [];
       const nextItems = prevItems.filter(item => item.value !== normalized);
       const nextMap: InputHistoryMap = { ...prev, [type]: nextItems };
-      persistInputHistoryMap(nextMap);
+      persistInputHistoryMapToLocalStorage(nextMap);
+      if (bridge.isAvailable()) {
+        bridge.saveInputHistory(nextMap).catch(() => { });
+      }
       return nextMap;
     });
   }, []);
@@ -350,7 +404,10 @@ export const App: React.FC = () => {
   const clearInputHistory = useCallback((type: TaskType) => {
     setInputHistoryMap(prev => {
       const nextMap: InputHistoryMap = { ...prev, [type]: [] };
-      persistInputHistoryMap(nextMap);
+      persistInputHistoryMapToLocalStorage(nextMap);
+      if (bridge.isAvailable()) {
+        bridge.saveInputHistory(nextMap).catch(() => { });
+      }
       return nextMap;
     });
   }, []);
@@ -813,7 +870,6 @@ export const App: React.FC = () => {
 
                                 {currentInputHistory.length > 0 && (
                                   <div className="mt-2 pt-2 border-t border-gray-100 flex items-center justify-between">
-                                    <div className="text-xs text-gray-400">最多保留 {MAX_INPUT_HISTORY} 条</div>
                                     <button
                                       onClick={() => {
                                         clearInputHistory(activeTab);

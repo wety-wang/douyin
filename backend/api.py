@@ -93,6 +93,8 @@ class API:
         os.makedirs(self.config_dir, exist_ok=True)
 
         self.settings_file = os.path.join(self.config_dir, PATHS["SETTINGS_FILE"])
+        self.input_history_file = os.path.join(self.config_dir, "input_history.json")
+        self._input_history_lock = threading.RLock()
 
         # 检测是否首次运行（settings.json 文件不存在）
         self.is_first_run = not os.path.exists(self.settings_file)
@@ -1212,6 +1214,68 @@ class API:
         """
         # 直接返回settings，cookie已经在settings中
         return self.settings.copy()
+
+    def _sanitize_input_history(self, history: Any) -> Dict[str, Any]:
+        if not isinstance(history, dict):
+            return {}
+
+        sanitized: Dict[str, Any] = {}
+
+        for key, items in history.items():
+            if not isinstance(key, str) or not key:
+                continue
+            if not isinstance(items, list):
+                continue
+
+            cleaned: List[Dict[str, Any]] = []
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                value = item.get("value")
+                last_used_at = item.get("lastUsedAt")
+                if not isinstance(value, str):
+                    continue
+                value = value.strip()
+                if not value:
+                    continue
+                if not isinstance(last_used_at, (int, float)):
+                    continue
+                cleaned.append({"value": value, "lastUsedAt": int(last_used_at)})
+
+            cleaned.sort(key=lambda x: x["lastUsedAt"], reverse=True)
+            if cleaned:
+                sanitized[key] = cleaned
+
+        return sanitized
+
+    def get_input_history(self) -> Dict[str, Any]:
+        with self._input_history_lock:
+            try:
+                if not os.path.exists(self.input_history_file):
+                    return {}
+
+                with open(self.input_history_file, "r", encoding="utf-8") as f:
+                    raw = f.read().strip()
+                    if not raw:
+                        return {}
+                    parsed = json.loads(raw)
+                    return self._sanitize_input_history(parsed)
+            except Exception:
+                return {}
+
+    def save_input_history(self, history: Dict[str, Any]) -> Optional[None]:
+        if not isinstance(history, dict):
+            raise ValueError("历史记录必须是字典类型")
+
+        sanitized = self._sanitize_input_history(history)
+
+        with self._input_history_lock:
+            tmp_path = f"{self.input_history_file}.tmp"
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(sanitized, f, ensure_ascii=False, indent=2)
+            os.replace(tmp_path, self.input_history_file)
+
+        return None
 
     def is_first_run_check(self) -> bool:
         """

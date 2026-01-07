@@ -136,6 +136,38 @@ export const bridge = {
     }
   },
 
+  getInputHistory: async (): Promise<Record<string, Array<{ value: string; lastUsedAt: number }>>> => {
+    try {
+      if (!window.pywebview) {
+        throw new Error('Backend not available');
+      }
+
+      return await window.pywebview.api.get_input_history();
+    } catch (error) {
+      handleError(error, {}, {
+        customMessage: '获取历史记录失败',
+        showToast: false
+      });
+      throw error;
+    }
+  },
+
+  saveInputHistory: async (history: Record<string, Array<{ value: string; lastUsedAt: number }>>): Promise<void> => {
+    try {
+      if (!window.pywebview) {
+        throw new Error('Backend not available');
+      }
+
+      await window.pywebview.api.save_input_history(history);
+    } catch (error) {
+      handleError(error, history, {
+        customMessage: '保存历史记录失败',
+        showToast: false
+      });
+      throw error;
+    }
+  },
+
   /**
    * 保存应用设置
    */
