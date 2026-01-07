@@ -20,13 +20,100 @@ import { registerTaskCallback } from './utils/callbackManager';
 import {
   ChevronDown, ChevronUp,
   Infinity as InfinityIcon, Layers,
+  History,
   Loader2,
   Search,
-  Sparkles
+  Sparkles,
+  Trash2,
+  X
 } from 'lucide-react';
 import memoize from 'memoize-one';
 import AutoSizer from 'react-virtualized-auto-sizer';
 import { FixedSizeList } from 'react-window';
+
+type InputHistoryItem = {
+  value: string;
+  lastUsedAt: number;
+};
+
+type InputHistoryMap = Partial<Record<TaskType, InputHistoryItem[]>>;
+
+const INPUT_HISTORY_KEY = 'douyinCrawler.inputHistory.v1';
+const LEGACY_USER_HOME_HISTORY_KEY = 'douyinCrawler.userHomeHistory.v1';
+const MAX_INPUT_HISTORY = 20;
+
+const TASK_TYPE_VALUES = new Set(Object.values(TaskType) as TaskType[]);
+
+function isTaskType(value: string): value is TaskType {
+  return TASK_TYPE_VALUES.has(value as TaskType);
+}
+
+function normalizeHistoryValue(value: string): string {
+  return value.trim().replace(/\s+/g, ' ').replace(/^\/+|\/+$/g, '');
+}
+
+function sanitizeHistoryItems(items: unknown): InputHistoryItem[] {
+  if (!Array.isArray(items)) return [];
+
+  const cleaned: InputHistoryItem[] = [];
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue;
+    const value = (item as any).value;
+    const lastUsedAt = (item as any).lastUsedAt;
+    if (typeof value !== 'string' || typeof lastUsedAt !== 'number') continue;
+
+    const normalized = normalizeHistoryValue(value);
+    if (!normalized) continue;
+    cleaned.push({ value: normalized, lastUsedAt });
+  }
+
+  cleaned.sort((a, b) => b.lastUsedAt - a.lastUsedAt);
+  return cleaned.slice(0, MAX_INPUT_HISTORY);
+}
+
+function loadInputHistoryMap(): InputHistoryMap {
+  try {
+    const raw = localStorage.getItem(INPUT_HISTORY_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : null;
+    const map: InputHistoryMap = {};
+
+    if (parsed && typeof parsed === 'object') {
+      for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+        if (!isTaskType(key)) continue;
+        map[key] = sanitizeHistoryItems(value);
+      }
+    }
+
+    const legacyRaw = localStorage.getItem(LEGACY_USER_HOME_HISTORY_KEY);
+    if (legacyRaw) {
+      try {
+        const legacyParsed = JSON.parse(legacyRaw) as unknown;
+        const legacyItems = sanitizeHistoryItems(legacyParsed);
+        if (legacyItems.length > 0) {
+          const existing = map[TaskType.POST] || [];
+          const merged = sanitizeHistoryItems([...legacyItems, ...existing]);
+          map[TaskType.POST] = merged;
+          persistInputHistoryMap(map);
+          localStorage.removeItem(LEGACY_USER_HOME_HISTORY_KEY);
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    return map;
+  } catch {
+    return {};
+  }
+}
+
+function persistInputHistoryMap(map: InputHistoryMap): void {
+  try {
+    localStorage.setItem(INPUT_HISTORY_KEY, JSON.stringify(map));
+  } catch {
+    return;
+  }
+}
 
 // --- 虚拟滚动列表辅助工具 ---
 
@@ -89,7 +176,7 @@ const getColumnCount = (width: number) => {
 /**
  * 虚拟列表的行渲染器
  * 定义在组件外部以防止每次渲染时重新挂载
- * 
+ *
  * @param index 行索引
  * @param style 由FixedSizeList提供的样式（包含位置信息）
  * @param data 行数据（包含作品列表和回调函数）
@@ -136,6 +223,9 @@ export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TaskType>(TaskType.POST);  // 当前选中的任务类型
   const [inputVal, setInputVal] = useState('');                              // 输入框的值
   const [inputError, setInputError] = useState<string | null>(null);         // 输入验证错误信息
+  const [inputHistoryMap, setInputHistoryMap] = useState<InputHistoryMap>({});
+  const [showHistoryMenu, setShowHistoryMenu] = useState(false);
+  const historyMenuRef = useRef<HTMLDivElement>(null);
 
   // --- 采集数量限制相关状态 ---
   const [maxCount, setMaxCount] = useState<number>(0);  // 0表示不限制数量
@@ -221,24 +311,78 @@ export const App: React.FC = () => {
     logger.info(`当前任务模式: ${activeTab}`);
   }, [activeTab]);
 
+  useEffect(() => {
+    setInputHistoryMap(loadInputHistoryMap());
+  }, []);
+
+  const currentInputHistory = useMemo(() => {
+    return inputHistoryMap[activeTab] || [];
+  }, [activeTab, inputHistoryMap]);
+
+  const upsertInputHistory = useCallback((type: TaskType, rawValue: string) => {
+    const normalized = normalizeHistoryValue(rawValue);
+    if (!normalized) return;
+
+    setInputHistoryMap(prev => {
+      const prevItems = prev[type] || [];
+      const nextItems: InputHistoryItem[] = [
+        { value: normalized, lastUsedAt: Date.now() },
+        ...prevItems.filter(item => item.value !== normalized)
+      ].slice(0, MAX_INPUT_HISTORY);
+
+      const nextMap: InputHistoryMap = { ...prev, [type]: nextItems };
+      persistInputHistoryMap(nextMap);
+      return nextMap;
+    });
+  }, []);
+
+  const removeInputHistoryItem = useCallback((type: TaskType, valueToRemove: string) => {
+    const normalized = normalizeHistoryValue(valueToRemove);
+    setInputHistoryMap(prev => {
+      const prevItems = prev[type] || [];
+      const nextItems = prevItems.filter(item => item.value !== normalized);
+      const nextMap: InputHistoryMap = { ...prev, [type]: nextItems };
+      persistInputHistoryMap(nextMap);
+      return nextMap;
+    });
+  }, []);
+
+  const clearInputHistory = useCallback((type: TaskType) => {
+    setInputHistoryMap(prev => {
+      const nextMap: InputHistoryMap = { ...prev, [type]: [] };
+      persistInputHistoryMap(nextMap);
+      return nextMap;
+    });
+  }, []);
+
   /**
    * 处理点击数量限制菜单外部时关闭菜单
    */
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
-      if (limitMenuRef.current && !limitMenuRef.current.contains(event.target as Node)) {
+      const target = event.target as Node;
+
+      if (showLimitMenu && limitMenuRef.current && !limitMenuRef.current.contains(target)) {
         setShowLimitMenu(false);
+      }
+
+      if (showHistoryMenu && historyMenuRef.current && !historyMenuRef.current.contains(target)) {
+        setShowHistoryMenu(false);
       }
     };
 
-    if (showLimitMenu) {
+    if (showLimitMenu || showHistoryMenu) {
       document.addEventListener('mousedown', handleClickOutside);
       return () => {
         document.removeEventListener('mousedown', handleClickOutside);
       };
     }
     return undefined;
-  }, [showLimitMenu]);
+  }, [showLimitMenu, showHistoryMenu]);
+
+  useEffect(() => {
+    setShowHistoryMenu(false);
+  }, [activeTab]);
 
   /**
    * 初始化系统和检查首次运行
@@ -319,6 +463,9 @@ export const App: React.FC = () => {
       return;
     }
 
+    const taskTab = activeTab;
+    const taskTarget = inputVal;
+
     // 开始新采集时清空旧结果，记录当前面板和输入内容
     // 这样可以确保下载时使用的是当前采集任务的配置文件
     setResults([]);
@@ -334,13 +481,17 @@ export const App: React.FC = () => {
       if (message.type === 'result') {
         // 实时追加新采集到的结果
         setResults(prev => {
-          const newResults = [...prev, ...(message.data || [])];
-          return newResults;
+          return [...prev, ...(message.data || [])];
         });
         logger.info(`已采集 ${message.total} 条数据`);
       } else if (message.type === 'complete') {
         // 采集完成
         setIsLoading(false);
+
+        const effectiveType = (message.detected_type && isTaskType(message.detected_type))
+          ? message.detected_type
+          : taskTab;
+        upsertInputHistory(effectiveType, taskTarget);
 
         // 保存当前任务ID，用于后续下载
         if (message.task_id) {
@@ -397,8 +548,8 @@ export const App: React.FC = () => {
       // 搜索任务传递筛选参数
       const taskFilters = activeTab === TaskType.SEARCH ? filters : undefined;
       await bridge.startTask(
-        activeTab, 
-        inputVal, 
+        activeTab,
+        inputVal,
         maxCount,
         taskFilters
       );
@@ -597,6 +748,88 @@ export const App: React.FC = () => {
                                 }
                               }}
                             />
+
+                          <div className="relative border-l border-gray-100" ref={historyMenuRef}>
+                            <button
+                              onClick={() => setShowHistoryMenu(prev => !prev)}
+                              className="h-full px-3 flex items-center justify-center text-gray-400 hover:text-blue-500 hover:bg-blue-50 transition-colors rounded-lg"
+                              title="历史记录"
+                            >
+                              <History className="w-5 h-5" />
+                            </button>
+
+                            {showHistoryMenu && (
+                              <div className="absolute top-full right-0 mt-2 w-[420px] bg-white rounded-xl shadow-2xl border border-gray-200 z-30 px-3 py-3 animate-in fade-in slide-in-from-top-2 duration-200">
+                                <div className="flex items-center justify-between mb-2">
+                                  <div className="text-xs font-medium text-gray-500">历史记录</div>
+                                  <button
+                                    onClick={() => setShowHistoryMenu(false)}
+                                    className="p-1 rounded-md text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-colors"
+                                    title="关闭"
+                                  >
+                                    <X size={14} />
+                                  </button>
+                                </div>
+
+                                {currentInputHistory.length === 0 ? (
+                                  <div className="text-sm text-gray-500 py-6 text-center">暂无历史记录</div>
+                                ) : (
+                                  <div className="max-h-72 overflow-auto pr-1">
+                                    {currentInputHistory.map(item => (
+                                      <div
+                                        key={item.value}
+                                        className="flex items-center gap-2 rounded-lg hover:bg-gray-50 transition-colors px-2 py-2"
+                                      >
+                                        <button
+                                          className="flex-1 text-left min-w-0"
+                                          onClick={() => {
+                                            setInputVal(item.value);
+                                            if (resultsTaskType === activeTab) {
+                                              setResultsTaskType(null);
+                                            }
+                                            if (inputError) {
+                                              setInputError(null);
+                                            }
+                                            setShowHistoryMenu(false);
+                                          }}
+                                          title={item.value}
+                                        >
+                                          <div className="text-sm text-gray-800 truncate">{item.value}</div>
+                                          <div className="text-xs text-gray-400">
+                                            {new Date(item.lastUsedAt).toLocaleString()}
+                                          </div>
+                                        </button>
+                                        <button
+                                          onClick={() => removeInputHistoryItem(activeTab, item.value)}
+                                          className="p-1.5 rounded-md text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+                                          title="删除"
+                                        >
+                                          <X size={14} />
+                                        </button>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+
+                                {currentInputHistory.length > 0 && (
+                                  <div className="mt-2 pt-2 border-t border-gray-100 flex items-center justify-between">
+                                    <div className="text-xs text-gray-400">最多保留 {MAX_INPUT_HISTORY} 条</div>
+                                    <button
+                                      onClick={() => {
+                                        clearInputHistory(activeTab);
+                                        setShowHistoryMenu(false);
+                                      }}
+                                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-gray-600 hover:text-red-600 hover:bg-red-50 transition-colors"
+                                      title="清空历史"
+                                    >
+                                      <Trash2 size={14} />
+                                      清空
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
 
                           {/* 粘贴按钮 - 通过后端读取剪贴板，无需浏览器权限 */}
                           <button
