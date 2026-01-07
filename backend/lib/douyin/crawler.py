@@ -34,6 +34,7 @@ class Douyin:
         cookie: str = "",
         filters: dict = None,
         on_new_items: callable = None,
+        enable_incremental_fetch: bool = True,
     ):
         """
         初始化爬虫
@@ -52,6 +53,7 @@ class Douyin:
         self.type = type
         self.filters = filters or {}
         self.on_new_items = on_new_items  # 新增回调函数
+        self.enable_incremental_fetch = enable_incremental_fetch
 
         # 初始化下载路径
         self.down_path = os.path.join(".", down_path)
@@ -130,7 +132,7 @@ class Douyin:
         )
 
         # 增量采集：加载旧数据
-        if self.type == "post":
+        if self.type == "post" and self.enable_incremental_fetch:
             json_path = f"{self.down_path}.json"
             if os.path.exists(json_path) and not self.results_old:
                 with open(json_path, "r", encoding="utf-8") as f:

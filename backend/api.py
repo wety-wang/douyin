@@ -695,6 +695,9 @@ class API:
                         traceback.print_exc()
 
                 # 创建爬虫实例
+                enable_incremental_fetch = bool(
+                    self.settings.get("enableIncrementalFetch", True)
+                )
                 douyin = Douyin(
                     target=target,
                     limit=int(limit) if limit > 0 else 0,
@@ -706,6 +709,7 @@ class API:
                     cookie=cookie,
                     filters=filters or {},
                     on_new_items=handle_new_items,  # 传入回调函数
+                    enable_incremental_fetch=enable_incremental_fetch,
                 )
 
                 # 初始化aria2_config_paths字典
@@ -801,9 +805,10 @@ class API:
                             f"准备发送完成回调，总计 {len(self.task_results[task_id])} 条"
                         )
 
-                        # 检查是否是增量采集且无新结果
                         is_incremental = (
                             detected_type == "post"
+                            and enable_incremental_fetch
+                            and bool(getattr(douyin, "results_old", []))
                             and len(self.task_results[task_id]) == 0
                         )
 
