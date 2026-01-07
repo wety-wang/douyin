@@ -40,6 +40,12 @@ export interface DouyinWork {
   };
   create_time: string;
   duration?: number; // 视频时长（毫秒）
+  text_extra?: Tag[];
+}
+
+export interface Tag {
+  tag_id: string;
+  tag_name: string;
 }
 
 export interface DownloadProgress {

@@ -224,8 +224,12 @@ export const DetailModal: React.FC<DetailModalProps> = ({
   };
 
   const copyLink = () => {
-    navigator.clipboard.writeText(`https://www.douyin.com/video/${work.id}`);
-    toast.success('链接已复制');
+    copyData(`https://www.douyin.com/video/${work.id}`, '链接');
+  };
+
+  const copyData = (data: string, name: string) => {
+    navigator.clipboard.writeText(data);
+    toast.success(`${name}已复制`);
   };
 
   const nextImage = (e: React.MouseEvent) => {
@@ -349,8 +353,8 @@ export const DetailModal: React.FC<DetailModalProps> = ({
           <div className="px-5 py-4 flex items-center gap-3">
             <img src={work.author.avatar} className="w-10 h-10 rounded-full border border-gray-100" />
             <div className="min-w-0 flex-1">
-              <div className="font-semibold text-sm truncate text-gray-900">{work.author.nickname}</div>
-              <div className="text-xs text-gray-400 truncate">
+              <div className="font-semibold text-sm truncate text-gray-900" onClick={() => copyData(work.author.nickname, '昵称')}>{work.author.nickname}</div>
+              <div className="text-xs text-gray-400 truncate" onClick={() => copyData(work.author.uid, '用户UID')}>
                 {work.author.unique_id
                   ? `@${work.author.unique_id}`
                   : work.author.short_id
@@ -364,9 +368,9 @@ export const DetailModal: React.FC<DetailModalProps> = ({
           <div className="px-5 py-2 flex-1 overflow-y-auto custom-scrollbar">
             <p className="text-sm text-gray-700 leading-relaxed whitespace-pre-wrap">{work.desc}</p>
             <div className="mt-3 flex flex-wrap gap-2">
-              {work.desc.match(/#\S+/g)?.map((tag, i) => (
-                <span key={i} className="text-xs text-blue-600 bg-blue-50 px-2 py-0.5 rounded cursor-pointer hover:bg-blue-100">
-                  {tag}
+              {work.text_extra?.map(tag => (
+                <span key={tag.tag_id} onClick={() => copyData(tag.tag_id, '话题ID')} className="text-xs text-blue-600 bg-blue-50 px-2 py-0.5 rounded cursor-pointer hover:bg-blue-100">
+                  {tag.tag_name}
                 </span>
               ))}
             </div>

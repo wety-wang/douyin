@@ -937,6 +937,14 @@ class API:
                         "cover": "",
                     }
 
+                # 添加话题标签信息 (text_extra)
+                if item.get("text_extra"):
+                    work["text_extra"] = item.get("text_extra")
+                    logger.debug(f"添加 text_extra 到作品 {work['id']}: {item.get('text_extra')}")
+                else:
+                    logger.debug(f"作品 {work['id']} 没有 text_extra 字段")
+                    logger.debug(f"原始数据 keys: {list(item.keys())}")
+
                 works.append(work)
             except Exception as e:
                 logger.warning(f"转换第 {idx+1} 条数据失败: {e}")
